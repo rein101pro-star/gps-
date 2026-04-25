@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0a0f1e" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>GPS 경로 추적</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Noto+Sans+KR:wght@300;400;500;700&display=swap');
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #080d1a;
+      --surface: #0f1629;
+      --border: #1e2d4a;
+      --accent: #00e5ff;
+      --accent2: #ff3d71;
+      --green: #00e676;
+      --text: #e0eaff;
+      --muted: #4a6080;
+      --panel-h: 200px;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Noto Sans KR', sans-serif;
+      overflow: hidden;
+    }
+
+    /* ── HEADER ── */
+    header {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      z-index: 1000;
+      background: rgba(8,13,26,0.92);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 56px;
+    }
+    .logo {
+      display: flex; align-items: center; gap: 8px;
+      font-family: 'Space Mono', monospace;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: var(--accent);
+    }
+    .logo svg { width: 20px; height: 20px; }
+    .status-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--muted);
+      transition: background 0.3s;
+      box-shadow: none;
+    }
+    .status-dot.active {
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+      animation: pulse 1.5s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { box-shadow: 0 0 6px var(--green); }
+      50% { box-shadow: 0 0 16px var(--green); }
+    }
+
+    /* ── MAP ── */
+    #map {
+      position: fixed;
+      top: 56px; left: 0; right: 0;
+      bottom: var(--panel-h);
+      z-index: 1;
+    }
+    .leaflet-tile-pane { filter: brightness(0.85) saturate(0.6); }
+
+    /* ── BOTTOM PANEL ── */
+    #panel {
+      position: fixed;
+      bottom: 0; left: 0; right: 0;
+      height: var(--panel-h);
+      z-index: 1000;
+      background: rgba(8,13,26,0.95);
+      backdrop-filter: blur(16px);
+      border-top: 1px solid var(--border);
+      padding: 14px 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* stats row */
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .stat-label {
+      font-size: 9px;
+      letter-spacing: 0.1em;
+      color: var(--muted);
+      text-transform: uppercase;
+      font-family: 'Space Mono', monospace;
+    }
+    .stat-value {
+      font-family: 'Space Mono', monospace;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .stat-unit {
+      font-size: 9px;
+      color: var(--muted);
+      font-family: 'Space Mono', monospace;
+    }
+
+    /* buttons row */
+    .buttons {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    button {
+      border: none;
+      border-radius: 10px;
+      padding: 10px;
+      font-family: 'Noto Sans KR', sans-serif;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s;
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    #btn-start {
+      background: var(--green);
+      color: #000;
+    }
+    #btn-start:active { transform: scale(0.97); filter: brightness(0.9); }
+    #btn-start:disabled { background: var(--muted); color: #000; opacity: 0.5; }
+
+    #btn-stop {
+      background: var(--accent2);
+      color: #fff;
+    }
+    #btn-stop:active { transform: scale(0.97); filter: brightness(0.9); }
+    #btn-stop:disabled { background: var(--muted); color: #fff; opacity: 0.5; }
+
+    #btn-reset {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      grid-column: 1 / -1;
+      padding: 8px;
+      font-size: 12px;
+    }
+    #btn-reset:active { transform: scale(0.98); }
+
+    /* ── TOAST ── */
+    #toast {
+      position: fixed;
+      bottom: calc(var(--panel-h) + 12px);
+      left: 50%; transform: translateX(-50%) translateY(20px);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 8px 18px;
+      font-size: 12px;
+      color: var(--text);
+      opacity: 0;
+      transition: all 0.3s;
+      z-index: 2000;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* leaflet custom */
+    .leaflet-control-zoom { border: 1px solid var(--border) !important; }
+    .leaflet-control-zoom a {
+      background: var(--surface) !important;
+      color: var(--text) !important;
+      border-bottom: 1px solid var(--border) !important;
+    }
+    .leaflet-control-attribution { display: none; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z"/>
+      <circle cx="12" cy="9" r="2.5" fill="currentColor"/>
+    </svg>
+    GPS TRACKER
+  </div>
+  <div id="status-dot" class="status-dot"></div>
+</header>
+
+<div id="map"></div>
+
+<div id="panel">
+  <div class="stats">
+    <div class="stat">
+      <span class="stat-label">거리</span>
+      <span class="stat-value" id="stat-dist">0.00</span>
+      <span class="stat-unit">km</span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">속도</span>
+      <span class="stat-value" id="stat-speed">0.0</span>
+      <span class="stat-unit">km/h</span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">시간</span>
+      <span class="stat-value" id="stat-time">00:00</span>
+      <span class="stat-unit">mm:ss</span>
+    </div>
+  </div>
+  <div class="buttons">
+    <button id="btn-start">▶ 시작</button>
+    <button id="btn-stop" disabled>■ 중지</button>
+    <button id="btn-reset">↺ 초기화</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+  // ── MAP INIT ──
+  const map = L.map('map', {
+    center: [37.5, 127.0],
+    zoom: 16,
+    zoomControl: true,
+  });
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 20,
+  }).addTo(map);
+
+  // custom marker icon
+  const markerIcon = L.divIcon({
+    className: '',
+    html: `<div style="
+      width:16px;height:16px;border-radius:50%;
+      background:#00e5ff;border:3px solid #fff;
+      box-shadow:0 0 12px #00e5ff, 0 0 24px rgba(0,229,255,0.4);
+    "></div>`,
+    iconSize: [16, 16],
+    iconAnchor: [8, 8],
+  });
+
+  let marker = null;
+  let polyline = L.polyline([], {
+    color: '#00e5ff',
+    weight: 4,
+    opacity: 0.9,
+    lineJoin: 'round',
+    lineCap: 'round',
+  }).addTo(map);
+
+  // ── STATE ──
+  let tracking = false;
+  let watchId = null;
+  let coords = [];
+  let totalDist = 0;
+  let startTime = null;
+  let timerInterval = null;
+  let currentSpeed = 0;
+
+  // ── ELEMENTS ──
+  const btnStart  = document.getElementById('btn-start');
+  const btnStop   = document.getElementById('btn-stop');
+  const btnReset  = document.getElementById('btn-reset');
+  const dot       = document.getElementById('status-dot');
+  const elDist    = document.getElementById('stat-dist');
+  const elSpeed   = document.getElementById('stat-speed');
+  const elTime    = document.getElementById('stat-time');
+  const toast     = document.getElementById('toast');
+
+  // ── TOAST ──
+  function showToast(msg, duration = 2200) {
+    toast.textContent = msg;
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), duration);
+  }
+
+  // ── HAVERSINE DISTANCE (meters) ──
+  function haversine(lat1, lon1, lat2, lon2) {
+    const R = 6371000;
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = Math.sin(dLat/2)**2 +
+              Math.cos(lat1*Math.PI/180) * Math.cos(lat2*Math.PI/180) *
+              Math.sin(dLon/2)**2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+  }
+
+  // ── TIMER ──
+  function startTimer() {
+    startTime = Date.now();
+    timerInterval = setInterval(() => {
+      const s = Math.floor((Date.now() - startTime) / 1000);
+      const mm = String(Math.floor(s / 60)).padStart(2, '0');
+      const ss = String(s % 60).padStart(2, '0');
+      elTime.textContent = `${mm}:${ss}`;
+    }, 1000);
+  }
+  function stopTimer() {
+    clearInterval(timerInterval);
+    timerInterval = null;
+  }
+
+  // ── GEOLOCATION CALLBACK ──
+  function onPosition(pos) {
+    const { latitude: lat, longitude: lng, speed } = pos.coords;
+
+    // speed (m/s → km/h)
+    currentSpeed = (speed != null && speed >= 0) ? speed * 3.6 : currentSpeed;
+    elSpeed.textContent = currentSpeed.toFixed(1);
+
+    // distance
+    if (coords.length > 0) {
+      const prev = coords[coords.length - 1];
+      const d = haversine(prev[0], prev[1], lat, lng);
+      if (d > 1) { // ignore jitter < 1m
+        totalDist += d;
+        elDist.textContent = (totalDist / 1000).toFixed(2);
+      }
+    } else {
+      // first point: center map
+      map.setView([lat, lng], 17);
+    }
+
+    coords.push([lat, lng]);
+    polyline.setLatLngs(coords);
+
+    // move/create marker
+    if (!marker) {
+      marker = L.marker([lat, lng], { icon: markerIcon }).addTo(map);
+    } else {
+      marker.setLatLng([lat, lng]);
+    }
+
+    // pan map to follow
+    map.panTo([lat, lng], { animate: true, duration: 0.5 });
+  }
+
+  function onError(err) {
+    const msgs = {
+      1: '위치 권한이 거부되었습니다.\n브라우저 설정에서 위치 접근을 허용해 주세요.',
+      2: 'GPS 신호를 찾을 수 없습니다. 잠시 후 다시 시도해 주세요.',
+      3: 'GPS 응답 시간이 초과되었습니다.',
+    };
+    showToast(msgs[err.code] || 'GPS 오류가 발생했습니다.', 3500);
+    stopTracking();
+  }
+
+  // ── START ──
+  function startTracking() {
+    if (!navigator.geolocation) {
+      showToast('이 브라우저는 GPS를 지원하지 않습니다.');
+      return;
+    }
+    tracking = true;
+    dot.classList.add('active');
+    btnStart.disabled = true;
+    btnStop.disabled = false;
+
+    startTimer();
+    showToast('📍 GPS 추적 시작');
+
+    watchId = navigator.geolocation.watchPosition(onPosition, onError, {
+      enableHighAccuracy: true,
+      maximumAge: 1000,
+      timeout: 10000,
+    });
+  }
+
+  // ── STOP ──
+  function stopTracking() {
+    if (watchId !== null) {
+      navigator.geolocation.clearWatch(watchId);
+      watchId = null;
+    }
+    tracking = false;
+    dot.classList.remove('active');
+    btnStart.disabled = false;
+    btnStop.disabled = true;
+    stopTimer();
+    showToast('⏹ 추적 중지됨');
+  }
+
+  // ── RESET ──
+  function resetTracking() {
+    stopTracking();
+    coords = [];
+    totalDist = 0;
+    currentSpeed = 0;
+    polyline.setLatLngs([]);
+    if (marker) { map.removeLayer(marker); marker = null; }
+    elDist.textContent  = '0.00';
+    elSpeed.textContent = '0.0';
+    elTime.textContent  = '00:00';
+    showToast('↺ 초기화 완료');
+  }
+
+  // ── EVENTS ──
+  btnStart.addEventListener('click', startTracking);
+  btnStop.addEventListener('click', stopTracking);
+  btnReset.addEventListener('click', resetTracking);
+
+  // fix map size after layout settles
+  setTimeout(() => map.invalidateSize(), 200);
+</script>
+</body>
+</html>
